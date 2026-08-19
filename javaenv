@@ -353,49 +353,15 @@ cmd_jmods() {
 }
 
 cmd_upgrade_self() {
-  local target="${HOME}/.local/share/javaenv/bin/javaenv"
-  local url="https://raw.githubusercontent.com/latte-java/javaenv/main/javaenv"
-
-  if [[ ! -f "${target}" ]]; then
-    local current
-    current="$(command -v javaenv 2>/dev/null || true)"
-    if [[ "${current}" == *"/Cellar/"* || "${current}" == *"/homebrew/"* || "${current}" == *"/linuxbrew/"* ]]; then
-      echo "javaenv was installed with Homebrew. Run: brew upgrade javaenv" >&2
-    else
-      echo "javaenv is not installed at ${target}." >&2
-      echo "Install it with: curl -fsSL https://lattejava.org/javaenv/install | bash" >&2
-    fi
+  local current
+  current="$(command -v javaenv 2>/dev/null || true)"
+  if [[ "${current}" == *"/Cellar/"* || "${current}" == *"/homebrew/"* || "${current}" == *"/linuxbrew/"* ]]; then
+    echo "javaenv was installed with Homebrew. Run: brew upgrade javaenv" >&2
     exit 1
   fi
 
-  echo "Downloading latest javaenv..."
-  # Download next to the target so the final mv is an atomic same-directory rename
-  local tmp_file
-  tmp_file="$(mktemp "${target}.XXXXXX")"
-  trap 'rm -f "${tmp_file}"' EXIT
-
-  if ! curl -fsSL -o "${tmp_file}" "${url}"; then
-    echo "Error: Failed to download javaenv from ${url}" >&2
-    exit 1
-  fi
-
-  if ! bash -n "${tmp_file}" 2>/dev/null; then
-    echo "Error: Downloaded file is not a valid bash script. Aborting." >&2
-    exit 1
-  fi
-
-  if cmp -s "${tmp_file}" "${target}"; then
-    echo "Already up to date."
-    rm -f "${tmp_file}"
-    trap - EXIT
-    return 0
-  fi
-
-  chmod +x "${tmp_file}"
-  mv -f "${tmp_file}" "${target}"
-  trap - EXIT
-
-  echo "Updated javaenv at ${target}"
+  # exec so the installer can overwrite this script while it is running
+  exec bash -c 'curl -fsSL https://lattejava.org/javaenv/install | bash'
 }
 
 cmd_upgrade() {

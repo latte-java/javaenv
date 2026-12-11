@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Tests for javaenv. Runs offline against a fake curl (test/bin/curl) and a
+# throwaway HOME, so nothing is downloaded and nothing on this machine changes.
+#
+#   test/run          offline tests
+#   test/run --live   also check the real Adoptium API (HEAD requests only)
+set -uo pipefail
+
+TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
+JAVAENV="${TEST_DIR}/../javaenv"
+REAL_PATH="${PATH}"
+PATH="${TEST_DIR}/bin:${PATH}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+unset JAVAENV_VERSION JAVA_HOME
+
+failures=0
+homes=0
+
+# Start a test with an empty HOME
+new_home() {
+  homes=$((homes + 1))
+  export HOME="${WORK}/home${homes}"
+  mkdir -p "${HOME}"
+  cd "${HOME}"
+}
+
+# Create installed JDK directories whose bin/java prints the directory name
+installed() {
+  local name
+  for name in "$@"; do
+    mkdir -p "${HOME}/.local/share/java/${name}/bin"
+    printf '#!/usr/bin/env bash\necho "%s"\n' "${name}" > "${HOME}/.local/share/java/${name}/bin/java"
+    chmod +x "${HOME}/.local/share/java/${name}/bin/java"
+  done
+}
+
+check() {
+  local name="$1" want="$2" got="$3"
+  if [[ "${got}" == "${want}" ]]; then
+    echo "ok   ${name}"
+  else
+    echo "FAIL ${name}"
+    echo "       want: ${want}"
+    echo "       got:  ${got}"
+    failures=$((failures + 1))
+  fi
+}
+
+check_contains() {
+  local name="$1" want="$2" got="$3"
+  if [[ "${got}" == *"${want}"* ]]; then
+    echo "ok   ${name}"
+  else
+    echo "FAIL ${name}"
+    echo "       want output containing: ${want}"
+    echo "       got: ${got}"
+    failures=$((failures + 1))
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# install
+# ---------------------------------------------------------------------------
+
+# Use case: the newest release of a major is a respin with a fourth segment
+new_home
+"${JAVAENV}" install 21 > /dev/null 2>&1
+check "install <major> picks the respin" "21.0.13.1+2" "$(ls "${HOME}/.local/share/java")"
+
+# Use case: a full version with five dotted segments
+new_home
+"${JAVAENV}" install 27.0.1.0.2+1 > /dev/null 2>&1
+check "install five-segment version" "27.0.1.0.2+1" "$(ls "${HOME}/.local/share/java")"
+
+# Use case: a full version that is an initial GA release, which has no dots
+new_home
+"${JAVAENV}" install 27+35 > /dev/null 2>&1
+check "install initial GA version" "27+35" "$(ls "${HOME}/.local/share/java")"
+
+# Use case: the only release of a major is its initial GA
+new_home
+echo "jdk-28+36" > "${WORK}/only-ga.txt"
+FAKE_ADOPTIUM_RELEASES="${WORK}/only-ga.txt" "${JAVAENV}" install 28 > /dev/null 2>&1
+check "install <major> with only an initial GA" "28+36" "$(ls "${HOME}/.local/share/java")"
+
+# Use case: a major with no releases fails with a message
+new_home
+out="$("${JAVAENV}" install 99 2>&1)"
+check "install unknown major exits non-zero" "1" "$?"
+check_contains "install unknown major explains why" "Failed to query Adoptium API for JDK 99" "${out}"
+
+# Use case: a version Adoptium does not publish fails instead of installing
+new_home
+out="$("${JAVAENV}" install 21.0.13+2 2>&1)"
+check "install unpublished version exits non-zero" "1" "$?"
+check_contains "install unpublished version explains why" "Failed to download JDK 21.0.13+2" "${out}"
+
+# ---------------------------------------------------------------------------
+# install --list
+# ---------------------------------------------------------------------------
+
+# Use case: every release name is listed exactly as Adoptium names it
+new_home
+out="$("${JAVAENV}" install --list 2>&1)"
+want="$(sed 's/^jdk-/  /' "${TEST_DIR}/fixtures/releases.txt")"
+check "list shows every release unchanged" "${want}" "$(echo "${out}" | grep '^  ')"
+check_contains "list marks LTS majors" "JDK 21 (LTS):" "${out}"
+check_contains "list groups an initial GA under its major" "JDK 24:" "${out}"
+
+# ---------------------------------------------------------------------------
+# Picking the highest installed JDK for a major. The CLI and the shims each
+# carry a copy of this logic, so every case runs through both.
+# ---------------------------------------------------------------------------
+
+highest() {
+  local name="$1" want="$2"
+  shift 2
+  new_home
+  installed "$@"
+  "${JAVAENV}" reshim > /dev/null 2>&1
+  echo "21" > "${HOME}/.javaversion"
+  check "${name} (cli)" "${HOME}/.local/share/java/${want}" "$("${JAVAENV}" home 2>&1)"
+  check "${name} (shim)" "${want}" "$("${HOME}/.local/bin/java" 2>&1)"
+}
+
+# Use case: a respin outranks the release it replaces, despite a lower build
+highest "respin beats base release" 21.0.13.1+2 21.0.13+9 21.0.13.1+2
+
+# Use case: the same pair in the other directory order
+highest "respin beats base release, prefixed dirs" jdk-21.0.13.1+2 jdk-21.0.13.1+2 jdk-21.0.13+9
+
+# Use case: segments compare as numbers, not text
+highest "security segment compares numerically" 21.0.13+9 21.0.9+10 21.0.13+9
+
+# Use case: equal segments fall through to the build number
+highest "build number compares numerically" 21.0.13.1+10 21.0.13.1+9 21.0.13.1+10 21.0.13.1+2
+
+# Use case: a fifth segment outranks the same version without it
+highest "fifth segment counts" 21.0.1.0.2+1 21.0.1.0+9 21.0.1.0.2+1
+
+# Use case: an initial GA is the lowest release of its major
+highest "initial GA is lowest" 21.0.1+12 21+35 21.0.1+12
+
+# Use case: an initial GA is found when it is the only JDK of its major
+highest "initial GA alone" 21+35 21+35 17.0.14+7
+
+# Use case: other majors are ignored
+highest "other majors ignored" 21.0.2+13 25.0.5.1+2 21.0.2+13 17.0.21.1+2
+
+# Use case: .javaversion names an initial GA release exactly
+new_home
+installed 21+35 21.0.1+12
+"${JAVAENV}" reshim > /dev/null 2>&1
+echo "21+35" > "${HOME}/.javaversion"
+check "exact initial GA version (cli)" "21+35" "$("${JAVAENV}" current 2>&1)"
+check "exact initial GA version (shim)" "21+35" "$("${HOME}/.local/bin/java" 2>&1)"
+
+# ---------------------------------------------------------------------------
+# upgrade
+# ---------------------------------------------------------------------------
+
+# Use case: upgrading from a base release installs the respin
+new_home
+installed 21.0.13+9
+"${JAVAENV}" upgrade 21 > /dev/null 2>&1
+check "upgrade installs the respin" "21.0.13+9 21.0.13.1+2" "$(ls "${HOME}/.local/share/java" | tr '\n' ' ' | sed 's/ $//')"
+
+# Use case: upgrading again changes nothing
+out="$("${JAVAENV}" upgrade 21 2>&1)"
+check_contains "upgrade is a no-op when current" "Already up to date." "${out}"
+
+# ---------------------------------------------------------------------------
+# Live checks against the real API (opt-in)
+# ---------------------------------------------------------------------------
+
+if [[ "${1:-}" == "--live" ]]; then
+  PATH="${REAL_PATH}"
+  case "$(uname -s)" in Darwin*) os="mac" ;; *) os="linux" ;; esac
+  case "$(uname -m)" in arm64|aarch64) arch="aarch64" ;; *) arch="x64" ;; esac
+
+  # Use case: every version the real list shows can be downloaded
+  new_home
+  versions="$("${JAVAENV}" install --list 2>&1 | grep '^  ' | tr -d ' ')"
+  check "live list is not empty" "yes" "$([[ -n "${versions}" ]] && echo yes || echo no)"
+  for version in ${versions}; do
+    status="$(curl -sS -o /dev/null -I -w '%{http_code}' \
+      "https://api.adoptium.net/v3/binary/version/jdk-${version}/${os}/${arch}/jdk/hotspot/normal/eclipse?project=jdk")"
+    check "live download exists for ${version}" "307" "${status}"
+  done
+fi
+
+echo ""
+if [[ ${failures} -eq 0 ]]; then
+  echo "All tests passed."
+else
+  echo "${failures} test(s) failed."
+  exit 1
+fi

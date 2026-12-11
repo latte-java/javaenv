@@ -10,7 +10,6 @@ javaenv is a Java version manager (like rbenv/nvm) written in pure Bash. It inst
 
 - `javaenv` — Main CLI script (~350 lines of Bash). Contains all commands and shim generation logic.
 - `install` — One-step installer that copies `javaenv` to `~/.local/share/javaenv/bin/` and symlinks to `~/.local/bin/`.
-- `Formula/javaenv.rb` — Homebrew formula.
 
 ## Testing
 
@@ -19,7 +18,7 @@ test/run          # offline: fake curl (test/bin/curl) and a throwaway HOME
 test/run --live   # also HEAD-checks every version `install --list` shows against Adoptium
 ```
 
-`test/run` drives the real `javaenv` script and the shims it generates. The fake curl serves the release names in `test/fixtures/releases.txt` and returns a 404 for everything else. Add a case there when changing version parsing, version comparison, or anything that calls the Adoptium API. The Homebrew formula separately asserts `javaenv help` output.
+`test/run` drives the real `javaenv` script and the shims it generates. The fake curl serves the release names in `test/fixtures/releases.txt` and returns a 404 for everything else. Add a case there when changing version parsing, version comparison, or anything that calls the Adoptium API.
 
 ## Architecture
 

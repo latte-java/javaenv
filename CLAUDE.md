@@ -14,12 +14,12 @@ javaenv is a Java version manager (like rbenv/nvm) written in pure Bash. It inst
 
 ## Testing
 
-The only automated test is in the Homebrew formula (`Formula/javaenv.rb`), which asserts `javaenv help` output. No test suite exists. To manually verify:
-
 ```bash
-./javaenv help
-./javaenv install --list
+test/run          # offline: fake curl (test/bin/curl) and a throwaway HOME
+test/run --live   # also HEAD-checks every version `install --list` shows against Adoptium
 ```
+
+`test/run` drives the real `javaenv` script and the shims it generates. The fake curl serves the release names in `test/fixtures/releases.txt` and returns a 404 for everything else. Add a case there when changing version parsing, version comparison, or anything that calls the Adoptium API. The Homebrew formula separately asserts `javaenv help` output.
 
 ## Architecture
 
@@ -27,7 +27,7 @@ The only automated test is in the Homebrew formula (`Formula/javaenv.rb`), which
 
 **Shim system:** `cmd_reshim()` generates wrapper scripts in `~/.local/bin/` for 25+ Java executables (java, javac, etc.). Each shim embeds its own `resolve_version()` that traverses parent directories. Shims detect and skip overwriting non-javaenv files.
 
-**Adoptium API integration:** Uses `https://api.adoptium.net/v3/` for version listing and binary downloads. JSON is parsed with sed/awk to avoid requiring jq or python3.
+**Adoptium API integration:** Uses `https://api.adoptium.net/v3/` for version listing and binary downloads. Versions come from `/v3/info/release_names`, whose names (`jdk-21.0.13.1+2`, `jdk-21+35`) are exactly what the download URL takes, so no version is rebuilt from JSON fields. That endpoint returns at most 20 names per page. Names are extracted with grep/sed to avoid requiring jq or python3.
 
 **Platform detection:** `detect_os()` and `detect_arch()` map uname output to Adoptium API parameters. macOS JDK tarballs have a `Contents/Home` nesting that gets flattened during install.
 

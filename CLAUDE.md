@@ -10,11 +10,10 @@ javaenv is a Java version manager (like rbenv/nvm) written in pure Bash. It inst
 
 - `javaenv` — Main CLI script (~350 lines of Bash). Contains all commands and shim generation logic.
 - `install` — One-step installer that copies `javaenv` to `~/.local/share/javaenv/bin/` and symlinks to `~/.local/bin/`.
-- `Formula/javaenv.rb` — Homebrew formula.
 
 ## Testing
 
-The only automated test is in the Homebrew formula (`Formula/javaenv.rb`), which asserts `javaenv help` output. No test suite exists. To manually verify:
+No test suite exists. To manually verify:
 
 ```bash
 ./javaenv help

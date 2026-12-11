@@ -353,13 +353,6 @@ cmd_jmods() {
 }
 
 cmd_upgrade_self() {
-  local current
-  current="$(command -v javaenv 2>/dev/null || true)"
-  if [[ "${current}" == *"/Cellar/"* || "${current}" == *"/homebrew/"* || "${current}" == *"/linuxbrew/"* ]]; then
-    echo "javaenv was installed with Homebrew. Run: brew upgrade javaenv" >&2
-    exit 1
-  fi
-
   # exec so the installer can overwrite this script while it is running
   exec bash -c 'curl -fsSL https://lattejava.org/javaenv/install | bash'
 }

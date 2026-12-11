@@ -53,6 +53,25 @@ detect_arch() {
   esac
 }
 
+# Reads Adoptium release_versions JSON on stdin and prints one "<major> <version>"
+# line per release. Respins carry a "patch" field (e.g. 21.0.13.1+2) that must be
+# kept, or the download URL 404s.
+parse_adoptium_versions() {
+  tr -d ' \n' \
+    | sed 's/{"build"/\n{"build"/g' \
+    | grep '"build"' \
+    | while read -r record; do
+        local build="" major="" minor="" security="" patch=""
+        [[ "${record}" =~ \"build\":([0-9]+) ]] && build="${BASH_REMATCH[1]}"
+        [[ "${record}" =~ \"major\":([0-9]+) ]] && major="${BASH_REMATCH[1]}"
+        [[ "${record}" =~ \"minor\":([0-9]+) ]] && minor="${BASH_REMATCH[1]}"
+        [[ "${record}" =~ \"security\":([0-9]+) ]] && security="${BASH_REMATCH[1]}"
+        [[ "${record}" =~ \"patch\":([0-9]+) ]] && patch="${BASH_REMATCH[1]}"
+        [[ -n "${build}" && -n "${major}" && -n "${minor}" && -n "${security}" ]] || continue
+        echo "${major} ${major}.${minor}.${security}${patch:+.${patch}}+${build}"
+      done
+}
+
 resolve_latest_major() {
   local major="$1"
   local os arch api_url json version
@@ -67,12 +86,9 @@ resolve_latest_major() {
     exit 1
   fi
 
-  # Extract version: build, major, minor, security from first result
-  version="$(echo "${json}" \
-    | tr -d ' \n' \
-    | sed 's/.*"build":\([0-9]*\),.*"major":\([0-9]*\),"minor":\([0-9]*\),.*"security":\([0-9]*\).*/\2.\3.\4+\1/')"
+  version="$(echo "${json}" | parse_adoptium_versions | head -1 | cut -d' ' -f2)"
 
-  if [[ -z "${version}" || "${version}" == "${json}" ]]; then
+  if [[ -z "${version}" ]]; then
     echo "Error: No GA release found for JDK ${major}" >&2
     exit 1
   fi
@@ -105,15 +121,23 @@ resolve_major_to_installed() {
       continue
     fi
 
-    # Split both versions on . and + for numeric comparison
-    local IFS='.+'
-    local -a cur_parts=(${ver})
+    # Compare as 4 dotted segments (missing ones are 0) then the build number,
+    # so 21.0.13.1+2 sorts above 21.0.13+9
     local best_ver="${best#"${best%%[0-9]*}"}"
-    local -a best_parts=(${best_ver})
+    local cur_build=0 best_build=0
+    [[ "${ver}" == *+* ]] && cur_build="${ver#*+}"
+    [[ "${best_ver}" == *+* ]] && best_build="${best_ver#*+}"
+    local IFS='.'
+    local -a cur_parts=(${ver%%+*})
+    local -a best_parts=(${best_ver%%+*})
     IFS=' '
+    cur_parts=("${cur_parts[@]:0:4}" 0 0 0 0)
+    best_parts=("${best_parts[@]:0:4}" 0 0 0 0)
+    cur_parts=("${cur_parts[@]:0:4}" "${cur_build}")
+    best_parts=("${best_parts[@]:0:4}" "${best_build}")
 
     local i
-    for ((i = 0; i < ${#cur_parts[@]}; i++)); do
+    for ((i = 0; i < 5; i++)); do
       local cur_seg="${cur_parts[$i]:-0}"
       local best_seg="${best_parts[$i]:-0}"
       if (( cur_seg > best_seg )); then
@@ -181,18 +205,12 @@ cmd_install_list() {
     exit 1
   fi
 
-  # Parse JSON with sed/awk — no python3 or jq dependency
-  # JSON field order is: build, major, minor, openjdk_version, optional, security, semver
   local lts_versions=" 8 11 17 21 25 "
   local current_major="" prev_version=""
 
   echo "${json}" \
-    | tr -d ' \n' \
-    | sed 's/{"build"/\n{"build"/g' \
-    | grep '"build"' \
-    | sed 's/.*"build":\([0-9]*\),.*"major":\([0-9]*\),"minor":\([0-9]*\),.*"security":\([0-9]*\).*/\1 \2 \3 \4/' \
-    | while read -r build major minor security; do
-        local version="${major}.${minor}.${security}+${build}"
+    | parse_adoptium_versions \
+    | while read -r major version; do
         # Skip duplicates
         if [[ "${version}" == "${prev_version}" ]]; then
           continue
@@ -820,14 +838,23 @@ resolve_major_to_installed() {
       continue
     fi
 
-    local IFS='.+'
-    local -a cur_parts=(${ver})
+    # Compare as 4 dotted segments (missing ones are 0) then the build number,
+    # so 21.0.13.1+2 sorts above 21.0.13+9
     local best_ver="${best#"${best%%[0-9]*}"}"
-    local -a best_parts=(${best_ver})
+    local cur_build=0 best_build=0
+    [[ "${ver}" == *+* ]] && cur_build="${ver#*+}"
+    [[ "${best_ver}" == *+* ]] && best_build="${best_ver#*+}"
+    local IFS='.'
+    local -a cur_parts=(${ver%%+*})
+    local -a best_parts=(${best_ver%%+*})
     IFS=' '
+    cur_parts=("${cur_parts[@]:0:4}" 0 0 0 0)
+    best_parts=("${best_parts[@]:0:4}" 0 0 0 0)
+    cur_parts=("${cur_parts[@]:0:4}" "${cur_build}")
+    best_parts=("${best_parts[@]:0:4}" "${best_build}")
 
     local i
-    for ((i = 0; i < ${#cur_parts[@]}; i++)); do
+    for ((i = 0; i < 5; i++)); do
       local cur_seg="${cur_parts[$i]:-0}"
       local best_seg="${best_parts[$i]:-0}"
       if (( cur_seg > best_seg )); then
